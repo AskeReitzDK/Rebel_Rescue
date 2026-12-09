@@ -1,0 +1,52 @@
+
+
+Grading:
+accuracy 
+precision
+
+3D Gaussian density:
+
+
+multivariate normal distribution
+relative to a heavy-tailed distribution, a normal distribution has lighter tails
+Costly misses. 
+
+
+## Plan for solving the assignment
+
+### 1. Set the working boundary
+
+- Keep `python/` as supplied reference material; do not execute or edit those files.
+- Treat `out/` as read-only data.
+- Put original parsers, analysis code, tests, and generated answers in `solution/`.
+- Keep hypotheses, experiment results, and decisions in `reflection/`.
+
+### 2. Audit the data before choosing a model
+
+Write a small parser in `solution/` and inspect the ten public/truth pairs plus `assignment_public.txt`. Verify time ranges, message formats, rebel names, ship/passenger records, and how truth movement rows line up with time. Compare star catalogs across worlds: do star IDs refer to the same coordinates, or does each world have its own map? Measure message counts by type and time, and compare `LOC` messages with their true positions to measure their error and coverage.
+
+This audit is the first milestone. In particular, do not assume that `NEA` gives usable coordinates until we know whether the assignment's named stars can be mapped to locations using information available at prediction time.
+
+### 3. Establish honest validation
+
+Hold out complete worlds, not random rows. Messages and movement within one world are related over time, so random row splits could leak near-duplicate trajectory information into both training and validation. Start with a simple development split, then compare promising approaches across several held-out worlds. Implement the grading formula independently in `solution/` so experiments do not depend on running the supplied grader.
+
+### 4. Build and compare simple baselines
+
+- Direct evidence only: use `LOC` observations and test conservative interpolation or short-range propagation between them.
+- Ship-group evidence: use `COT` relationships to find passengers who share a ship, then transfer location evidence between those passengers at the same time.
+- Route evidence: test whether ship movement follows repeatable star-to-star or cluster routes, and whether those patterns generalize to held-out worlds.
+
+Add one source of information at a time and keep it only if held-out scores improve.
+
+### 5. Calibrate estimates and uncertainty
+
+For every approach, measure position error and score by world, time, rebel, and message type. Tune uncertainty on held-out predictions: a narrow Gaussian is punished heavily for large misses, while a broad one lowers the peak density. Compare score and coverage together, since omitted rows contribute no score. The grader's Gaussian is a scoring rule, not evidence that the broadcast noise itself is Gaussian.
+
+### 6. Produce and audit the final answer
+
+After selecting the approach using held-out worlds, refit using all ten labeled examples and predict only from `assignment_public.txt`. Save the answer and any original solution code under `solution/`. Check the required six-column format, valid times and names, finite coordinates, positive uncertainty, duplicate rows, and output coverage. Do not use assignment truth information during fitting or prediction.
+
+### First task
+
+Create the data-audit parser and report in `solution/`. Its first outputs should establish the schemas and time coverage, compare star catalogs across the ten worlds, quantify `LOC` error, and summarize how many assignment rebels and broadcasts are present. Use those findings to choose the first baseline.
