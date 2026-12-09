@@ -49,4 +49,54 @@ After selecting the approach using held-out worlds, refit using all ten labeled 
 
 ### First task
 
-Create the data-audit parser and report in `solution/`. Its first outputs should establish the schemas and time coverage, compare star catalogs across the ten worlds, quantify `LOC` error, and summarize how many assignment rebels and broadcasts are present. Use those findings to choose the first baseline.
+The first audit is implemented in `solution/audit_data.py` and reuses the working parser in `solution/rebel_decode.py`. It passes explicit data paths and reads the supplied files without modifying them.
+
+### Initial audit findings
+
+- Every labeled truth world covers times 1-1000. Each ship has exactly 1,000 movement rows; the worlds contain 3-6 ships and 29-36 rebels.
+- Star IDs recur between worlds, but none of the shared IDs has matching coordinates when compared with world 0001. Therefore a training-world star catalog cannot directly decode `NEA` identifiers in the assignment. The star map is world-specific, despite the reused ID names.
+- All public `LOC` rows in the ten labeled worlds matched a truth message by rebel and time. Their 3D error is consistent across worlds: median about 7.4-7.8 units, mean about 7.8-8.1, and 95th percentile about 13.6-14.5.
+- The assignment stream contains 1,238 broadcasts from 28 observed rebel names, at times 2-1000: 305 COT, 539 NEA, and 394 LOC. The observed-name count is not proof that all rebels broadcast.
+- Message-type totals vary substantially between labeled worlds. The assignment has more NEA broadcasts than either other type, but that ranking is not consistent across the training worlds.
+
+The first pattern tests are summarized below. They use training truth as a diagnostic; route forecasts are optimistic because they start from true positions, and rate trends still need held-out predictive validation.
+
+## First Pattern Tests
+
+The read-only analysis is implemented in `solution/analyze_patterns.py`.
+
+- **Movement:** Using true recent positions, persistence beats constant-velocity extrapolation at 1, 5, and 10 steps. Median errors are 24.5 vs. 36.9 at 1 step, 27.0 vs. 135.6 at 5, and 28.1 vs. 273.8 at 10. The 10-step persistence mean is 80.9 and p95 is 494.2, so the good median hides occasional large moves. Constant velocity is a poor general rule; this does not yet test route transitions or predictions from noisy LOC evidence.
+- **LOC errors:** Across 5,840 messages, x/y/z residual standard deviations are 5.02/4.93/4.98, with biases close to zero. Mean 3D error stays around 7.7-8.3 across time deciles and 7.3-8.5 across spatial octants. There is no strong axis, time, or coarse-location change in the error scale in this first binned check.
+- **Leak rates:** Time-decile profiles average near each rebel's own baseline and show no consistent monotone time trend. In contrast, within-rebel normalized rates show strong, repeatable spatial gradients: COT decreases with x, NEA with z, and LOC with y. The binned profiles are approximately linear; pooled R-squared values are 0.980, 0.995, and 0.977 respectively, and the negative slope appears in all ten worlds for each corresponding axis.
+- **Candidate rule, not yet established:** These profiles are consistent with an emission probability proportional to the remaining coordinate fraction, approximately `1 - coordinate/1000`, with a rebel-specific baseline. This is a hypothesis from four coordinate bins, not a verified exact formula. The next test should fit it to individual exposures and evaluate calibration on held-out worlds; time and position may still interact.
+
+The assignment has no truth coordinates or star catalog, so NEA names remain constraints rather than direct lookups into a training-world map. Leak-rate patterns may help interpret where observations are likely, but they are not position evidence by themselves.
+
+
+## Reading the Assignment Hints
+
+These are promising ways to expose the hidden structure. They are hypotheses to test against whole held-out worlds, not assumptions to bake into the scored answer.
+
+### Ship count, speed, and routes
+
+The assignment does not publish ship IDs or the number of ships, so its exact count is hidden. In the labeled worlds, count the true ships and compare their passenger counts and movement patterns. For the assignment, `COT` links provide permanent same-ship evidence; connected groups give a lower bound on the number of ships, but disconnected groups may still belong to one ship if nobody ever linked them by a broadcast. Combine these links with compatible location evidence and movement tracks before deciding whether groups can be merged.
+
+To test a speed or route rule, derive each labeled ship's per-time displacement, speed, stationary intervals, nearest-star sequence, and transitions between star clusters. Compare candidate explanations: one common speed, a ship-specific speed, a position- or time-dependent speed, and repeated or constrained routes. Check whether each rule predicts held-out trajectories better than a simple constant-velocity or persistence baseline. The hint says movement is not completely random, but does not tell us which of these mechanisms is responsible.
+
+### Passenger lists
+
+Passenger membership is fixed by the world rules: rebels do not enter or leave ships or switch ships. Thus one reliable same-ship assignment applies across the full timeline. Every observed `COT` pair is a must-link between two passengers. However, the absence of a link is not evidence that two rebels are on different ships; some passengers may never name one another. Recover complete lists as connected groups only when the evidence supports that grouping, and report uncertain/unlinked rebels separately during analysis.
+
+### Leak types and rates
+
+Each rebel has a message flavour, so count both total broadcasts by type and broadcasts per rebel. Our parser confirms 539 NEA, 394 LOC, and 305 COT messages out of 1,238 in the assignment stream. Message totals alone do not say which type is most useful: LOC gives noisy coordinates directly, NEA gives a nearest-star constraint, and COT helps identify the ship group.
+
+The initial exposure analysis finds no repeatable time-bin trend after normalizing within each rebel, but finds strong coordinate-specific spatial trends that repeat across worlds. Fit simple per-rebel-baseline models with the candidate axes, then compare them with time-only and time-plus-position alternatives on held-out worlds. Because position and time are linked by movement, avoid interpreting marginal time bins as a time effect without controlling for location.
+
+### Is movement non-random?
+
+The prompt explicitly signals that it is. Our first diagnostic says straight-line constant-velocity extrapolation is worse than persistence, especially at 5- and 10-step horizons. This points away from smooth constant-speed travel, but does not rule out waypoint routes or predictable departures/arrivals. Next inspect destination flags and star/cluster transitions, then compare those route models against persistence on held-out worlds and using only broadcast-derived starting positions.
+
+### What matters most to the scored solution
+
+The strongest potential leverage is the combination of fixed passenger groups and shared ship motion: one accurate position can constrain every passenger on that ship at that time. Route and speed regularities may fill gaps between observations. Leak-rate structure can tell us where and when evidence is likely, but should primarily guide confidence and validation rather than be mistaken for a position observation. Keep ship-count, route, leak-rate, and accuracy findings separate, and record held-out results for each.
