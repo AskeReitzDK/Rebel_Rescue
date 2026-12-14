@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .. import parse_public_data, parse_truth_data
+from .. import parse_public_data, parse_truth_data, step_toward_destination
 
 
 TRAINING_WORLDS = [f"{index:04d}" for index in range(1, 11)]
@@ -321,6 +321,301 @@ def _within_rebel_rate_range(exposures, dimension):
         return None
     rate_range = float(bin_rates["mean"].min()), float(bin_rates["mean"].max())
     return rate_range, bin_rates
+
+
+def collect_route_plot_data(worlds):
+    """Return compact route forecast summaries and movement step distances."""
+    forecast_rows = []
+    step_distances = []
+
+    for world_id, (_, truth_info) in worlds.items():
+        movements = truth_info.get_moves()
+        step_distances.extend(
+            {
+                "world": world_id,
+                "distance": float(distance),
+            }
+            for distance in _movement_step_distances(movements)
+        )
+        for horizon in FORECAST_HORIZONS:
+            errors_by_baseline = _route_forecast_errors(movements, horizon)
+            for baseline, errors in errors_by_baseline.items():
+                if len(errors):
+                    forecast_rows.append(
+                        {
+                            "world": world_id,
+                            "horizon": horizon,
+                            "baseline": baseline,
+                            "median_error": float(np.median(errors)),
+                            "mean_error": float(np.mean(errors)),
+                            "p95_error": float(np.quantile(errors, 0.95)),
+                        }
+                    )
+
+    per_world = pd.DataFrame(forecast_rows)
+    forecast_summary = per_world.groupby(
+        ["horizon", "baseline"], as_index=False
+    ).agg(
+        median_error=("median_error", "median"),
+        lower_quartile=("median_error", lambda values: values.quantile(0.25)),
+        upper_quartile=("median_error", lambda values: values.quantile(0.75)),
+        mean_p95_error=("p95_error", "mean"),
+        worlds=("world", "nunique"),
+    )
+    forecast_summary["error_plus"] = (
+        forecast_summary["upper_quartile"] - forecast_summary["median_error"]
+    )
+    forecast_summary["error_minus"] = (
+        forecast_summary["median_error"] - forecast_summary["lower_quartile"]
+    )
+
+    distance_values = np.array(
+        [row["distance"] for row in step_distances], dtype=float
+    )
+    step_summary = pd.DataFrame(
+        [
+            {
+                "step_count": len(distance_values),
+                "median_distance": float(np.median(distance_values)),
+                "p95_distance": float(np.quantile(distance_values, 0.95)),
+                "stationary_percent": float(np.mean(distance_values <= 1) * 100),
+            }
+        ]
+    )
+    return {
+        "forecast_summary": forecast_summary,
+        "per_world_forecasts": per_world,
+        "step_summary": step_summary,
+        "step_distances": pd.DataFrame(step_distances),
+    }
+
+
+def collect_speed_plot_data(worlds):
+    """Summarize speeds and check the 100-unit destination approach rule."""
+    step_rows = []
+    ship_rows = []
+
+    for world_id, (_, truth_info) in worlds.items():
+        movements = truth_info.get_moves()
+        for ship_id, ship_moves in movements.groupby("id"):
+            ship_moves = ship_moves.sort_values("t")
+            times = ship_moves["t"].to_numpy(dtype=int)
+            positions = ship_moves[["x", "y", "z"]].to_numpy(dtype=float)
+            at_destination_rows = np.array(
+                [
+                    str(value).strip().lower() in {"true", "1", "yes"}
+                    for value in ship_moves["at_dest"].to_numpy()
+                ]
+            )
+            intervals = np.diff(times)
+            valid = intervals == 1
+            valid_step_indices = np.flatnonzero(valid)
+            speeds = (
+                np.linalg.norm(np.diff(positions, axis=0), axis=1)[valid]
+                / intervals[valid]
+            )
+            at_destination = at_destination_rows[1:][valid]
+            arrival_indices = np.flatnonzero(at_destination_rows)
+            en_route_speeds = speeds[~at_destination]
+            destination_speeds = speeds[at_destination]
+            destination_moving = destination_speeds[destination_speeds > 1]
+
+            ship_rows.append(
+                {
+                    "world": world_id,
+                    "ship": ship_id,
+                    "en_route_steps": len(en_route_speeds),
+                    "en_route_mean": float(np.mean(en_route_speeds)) if len(en_route_speeds) else np.nan,
+                    "en_route_max_deviation": (
+                        float(np.max(np.abs(en_route_speeds - 100)))
+                        if len(en_route_speeds)
+                        else np.nan
+                    ),
+                    "destination_steps": len(destination_speeds),
+                    "destination_stationary_percent": (
+                        float(np.mean(destination_speeds <= 1) * 100)
+                        if len(destination_speeds)
+                        else np.nan
+                    ),
+                    "destination_moving_median": (
+                        float(np.median(destination_moving))
+                        if len(destination_moving)
+                        else np.nan
+                    ),
+                }
+            )
+            for step_index, speed, is_at_destination in zip(
+                valid_step_indices, speeds, at_destination
+            ):
+                future_arrivals = arrival_indices[arrival_indices > step_index]
+                if len(future_arrivals):
+                    target_index = int(future_arrivals[0])
+                    destination = positions[target_index]
+                    remaining_distance = float(
+                        np.linalg.norm(destination - positions[step_index])
+                    )
+                    predicted_position = step_toward_destination(
+                        positions[step_index], destination
+                    )
+                    rule_speed = float(
+                        np.linalg.norm(predicted_position - positions[step_index])
+                    )
+                    rule_error = abs(float(speed) - rule_speed)
+                else:
+                    remaining_distance = np.nan
+                    rule_speed = np.nan
+                    rule_error = np.nan
+
+                step_rows.append(
+                    {
+                    "world": world_id,
+                    "ship": ship_id,
+                    "speed": float(speed),
+                    "phase": "At destination" if is_at_destination else "En route",
+                    "remaining_distance": remaining_distance,
+                    "rule_speed": rule_speed,
+                    "rule_error": rule_error,
+                    }
+                )
+
+    steps = pd.DataFrame(step_rows)
+    per_ship = pd.DataFrame(ship_rows)
+    en_route_steps = steps.loc[steps["phase"] == "En route", "speed"]
+    destination_steps = steps.loc[steps["phase"] == "At destination", "speed"]
+    rule_checks = steps.dropna(subset=["rule_error"])
+    summary = pd.DataFrame(
+        [
+            {
+                "ship_worlds": len(per_ship),
+                "ships_observed_en_route": int((per_ship["en_route_steps"] > 0).sum()),
+                "en_route_steps": len(en_route_steps),
+                "en_route_speed_min": float(en_route_steps.min()),
+                "en_route_speed_max": float(en_route_steps.max()),
+                "max_deviation_from_100": float(
+                    per_ship["en_route_max_deviation"].max()
+                ),
+                "destination_steps": len(destination_steps),
+                "destination_stationary_percent": float(
+                    np.mean(destination_steps <= 1) * 100
+                ),
+                "destination_moving_median": float(
+                    destination_steps.loc[destination_steps > 1].median()
+                ),
+                "rule_checked_steps": len(rule_checks),
+                "rule_matches_1e_6": int((rule_checks["rule_error"] <= 1e-6).sum()),
+                "rule_max_abs_error": float(rule_checks["rule_error"].max()),
+            }
+        ]
+    )
+    return {"summary": summary, "per_ship": per_ship, "steps": steps}
+
+
+def collect_loc_plot_data(worlds):
+    """Return LOC residual distributions and world-balanced error profiles."""
+    residuals = pd.concat(
+        [
+            _collect_loc_residuals(world_id, public_info, truth_info)
+            for world_id, (public_info, truth_info) in worlds.items()
+        ],
+        ignore_index=True,
+    )
+    axis_errors = residuals.melt(
+        id_vars=["world", "t", "time_bin", "space_bin"],
+        value_vars=["error_x", "error_y", "error_z"],
+        var_name="axis",
+        value_name="error",
+    )
+    axis_errors["axis"] = axis_errors["axis"].str[-1].str.upper()
+    axis_summary = axis_errors.groupby("axis", as_index=False).agg(
+        bias=("error", "mean"),
+        standard_deviation=("error", "std"),
+        mean_absolute_error=("error", lambda values: values.abs().mean()),
+        absolute_p95=("error", lambda values: values.abs().quantile(0.95)),
+    )
+
+    time_by_world = residuals.groupby(
+        ["world", "time_bin"], observed=True, as_index=False
+    ).agg(mean_3d=("error_3d", "mean"))
+    time_profile = time_by_world.groupby(
+        "time_bin", observed=True, as_index=False
+    ).agg(
+        mean_3d=("mean_3d", "mean"),
+        world_std=("mean_3d", "std"),
+        worlds=("world", "nunique"),
+    )
+
+    space_by_world = residuals.groupby(
+        ["world", "space_bin"], as_index=False
+    ).agg(mean_3d=("error_3d", "mean"))
+    space_profile = space_by_world.groupby(
+        "space_bin", as_index=False
+    ).agg(
+        mean_3d=("mean_3d", "mean"),
+        world_std=("mean_3d", "std"),
+        worlds=("world", "nunique"),
+    )
+    return {
+        "residuals": residuals,
+        "axis_errors": axis_errors,
+        "axis_summary": axis_summary,
+        "time_profile": time_profile,
+        "space_profile": space_profile,
+    }
+
+
+def collect_leak_plot_data(worlds):
+    """Return per-rebel-normalized leak profiles by time and position."""
+    profile_rows = []
+    for world_id, (public_info, truth_info) in worlds.items():
+        exposures = _build_exposures(public_info, truth_info)
+        for message_type in MESSAGE_TYPES:
+            typed_exposures = exposures.loc[
+                exposures["flavour"] == message_type
+            ].copy()
+            if typed_exposures.empty:
+                continue
+            typed_exposures["emitted_type"] = (
+                typed_exposures["msg"] == message_type
+            )
+            for dimension in ("time_bin", "x_bin", "y_bin", "z_bin"):
+                normalized = _within_rebel_rate_range(
+                    typed_exposures, dimension
+                )
+                if normalized is None:
+                    continue
+                _, profile = normalized
+                profile = profile.reset_index(names="bin")
+                profile["world"] = world_id
+                profile["message_type"] = message_type
+                profile["dimension"] = dimension
+                profile_rows.append(profile)
+
+    per_world = pd.concat(profile_rows, ignore_index=True)
+    profiles = per_world.groupby(
+        ["message_type", "dimension", "bin"],
+        observed=True,
+        as_index=False,
+    ).agg(
+        relative_rate=("mean", "mean"),
+        world_std=("mean", "std"),
+        worlds=("world", "nunique"),
+    )
+    spatial_axis = {"COT": "x_bin", "NEA": "z_bin", "LOC": "y_bin"}
+    spatial_profiles = pd.concat(
+        [
+            profiles.loc[
+                (profiles["message_type"] == message_type)
+                & (profiles["dimension"] == dimension)
+            ].assign(coordinate=dimension[0].upper())
+            for message_type, dimension in spatial_axis.items()
+        ],
+        ignore_index=True,
+    )
+    return {
+        "profiles": profiles,
+        "time_profiles": profiles.loc[profiles["dimension"] == "time_bin"].copy(),
+        "spatial_profiles": spatial_profiles,
+    }
 
 
 def _print_leak_rate_analysis(worlds):

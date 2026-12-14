@@ -1,4 +1,4 @@
-
+other:
 
 Grading:
 accuracy 
@@ -10,6 +10,60 @@ precision
 multivariate normal distribution
 relative to a heavy-tailed distribution, a normal distribution has lighter tails
 Costly misses. 
+
+## Assignment Score
+
+For each submitted rebel-time position, the scorer evaluates a 3D Gaussian
+density at the true position. Let `d` be the 3D distance between the estimate
+and truth, and `sigma` the submitted uncertainty (the standard deviation on
+each coordinate):
+
+$$
+S_{\mathrm{row}} = \frac{1000}{(2\pi)^{3/2}\sigma^3}
+\exp\left(-\frac{d^2}{2\sigma^2}\right).
+$$
+
+The overall score sums these rewards across all submitted times and rebels,
+then divides by the total number of truth rebels. It does not divide by the
+number of time steps. Omitted rows add zero. A poor prediction also earns
+approximately zero when its error is large relative to its uncertainty; it
+does not receive a negative score. Higher assignment scores are better.
+
+At a fixed uncertainty of 0.5, consider two predictions for one rebel:
+
+| Model | Position errors | Mean error | Total row score |
+|---|---|---:|---:|
+| A | 2 and 2 units | 2.0 | about 0.34 |
+| B | 0 and 5 units | 2.5 | about 507.95 |
+
+Model B has a higher mean position error but a much higher assignment score:
+its exact hit earns about 507.95, while its 5-unit miss contributes nearly
+zero. Thus a few extremely accurate predictions can dominate the total even
+when many others are poor. The Gaussian value is a density, not a probability,
+and can exceed 1.
+
+A smaller uncertainty increases the reward for a sufficiently close hit but
+causes the reward to fall off rapidly for misses. A larger uncertainty lowers
+the peak while making the reward less sensitive to distance. Score-optimizing
+uncertainty need not be statistically calibrated, so report assignment score,
+prediction coverage, position-error distribution, and uncertainty calibration
+together. Compare position errors on the same rebel-times when possible, since
+models with different coverage may predict different sets of rows.
+
+Audit:
+world	broadcasts	observed_rebels 	COT	  NEA	LOC	   stars	ships	rebels
+0001	  1578	        33	            699	  537 	342 	4158	4	    33
+
+a) you see the movement of all rebels. ( observed_rebels = rebels )
+b) 
+c) broadcasts are higher than time (1578 vs 1000 ) 
+d) very few ships to rebel ratio , Co-traveler ( COT ) will be important. 
+
+
+  - **NEA:** Emits the name of the closest star (stars unfortunately have un-imaginative names)
+  - **COT:** Emits the name of a co-traveller (somebody on board the same ship)
+  - **LOC:** Emits their current location (with some unknown resolution)
+
 
 
 ## Plan for solving the assignment
@@ -23,9 +77,13 @@ Costly misses.
 
 ### 2. Audit the data before choosing a model
 
-Write a small parser in `solution/` and inspect the ten public/truth pairs plus `assignment_public.txt`. Verify time ranges, message formats, rebel names, ship/passenger records, and how truth movement rows line up with time. Compare star catalogs across worlds: do star IDs refer to the same coordinates, or does each world have its own map? Measure message counts by type and time, and compare `LOC` messages with their true positions to measure their error and coverage.
+A) Write a small parser in `solution/` and inspect the ten public/truth pairs plus `assignment_public.txt`. Verify time ranges, message formats, rebel names, ship/passenger records, and how truth movement rows line up with time. Compare star catalogs across worlds: do star IDs refer to the same coordinates, or does each world have its own map? Measure message counts by type and time, and compare `LOC` messages with their true positions to measure their error and coverage.
 
-This audit is the first milestone. In particular, do not assume that `NEA` gives usable coordinates until we know whether the assignment's named stars can be mapped to locations using information available at prediction time.
+This audit is the first milestone. 
+In particular, do not assume that `NEA` gives usable coordinates until we know whether the assignment's named stars can be mapped to locations using information available at prediction time.
+
+B) plot the data 
+Look for insights and key take aways
 
 ### 3. Establish honest validation
 
@@ -68,9 +126,86 @@ The read-only analysis is implemented in `solution/analyze_patterns.py`.
 - **Movement:** Using true recent positions, persistence beats constant-velocity extrapolation at 1, 5, and 10 steps. Median errors are 24.5 vs. 36.9 at 1 step, 27.0 vs. 135.6 at 5, and 28.1 vs. 273.8 at 10. The 10-step persistence mean is 80.9 and p95 is 494.2, so the good median hides occasional large moves. Constant velocity is a poor general rule; this does not yet test route transitions or predictions from noisy LOC evidence.
 - **LOC errors:** Across 5,840 messages, x/y/z residual standard deviations are 5.02/4.93/4.98, with biases close to zero. Mean 3D error stays around 7.7-8.3 across time deciles and 7.3-8.5 across spatial octants. There is no strong axis, time, or coarse-location change in the error scale in this first binned check.
 - **Leak rates:** Time-decile profiles average near each rebel's own baseline and show no consistent monotone time trend. In contrast, within-rebel normalized rates show strong, repeatable spatial gradients: COT decreases with x, NEA with z, and LOC with y. The binned profiles are approximately linear; pooled R-squared values are 0.980, 0.995, and 0.977 respectively, and the negative slope appears in all ten worlds for each corresponding axis.
-- **Candidate rule, not yet established:** These profiles are consistent with an emission probability proportional to the remaining coordinate fraction, approximately `1 - coordinate/1000`, with a rebel-specific baseline. This is a hypothesis from four coordinate bins, not a verified exact formula. The next test should fit it to individual exposures and evaluate calibration on held-out worlds; time and position may still interact.
+- **Time caveat:** The lack of a clear time-decile trend does not establish time independence. Position changes with time, and this binned analysis did not jointly control for time and position.
+- **Candidate rule, not established:** A plausible per-rebel emission-rate model is a rebel/type-specific baseline multiplied by the remaining fraction of the corresponding coordinate:
+
+  $$
+  \begin{aligned}
+  p_{r,\mathrm{COT}}(x) &\approx b_{r,\mathrm{COT}} (1 - x/1000), \\
+  p_{r,\mathrm{NEA}}(z) &\approx b_{r,\mathrm{NEA}} (1 - z/1000), \\
+  p_{r,\mathrm{LOC}}(y) &\approx b_{r,\mathrm{LOC}} (1 - y/1000).
+  \end{aligned}
+  $$
+
+  This is consistent with the approximately linear profiles from four coordinate bins, but is not a verified analytical law. Fit individual rebel-time exposures and compare position-only, time-only, and joint time/position models before accepting it; evaluate model choices on development worlds and keep the reserved blind worlds untouched.
 
 The assignment has no truth coordinates or star catalog, so NEA names remain constraints rather than direct lookups into a training-world map. Leak-rate patterns may help interpret where observations are likely, but they are not position evidence by themselves.
+
+## Whole-World Baseline Validation
+
+The independent validation workflow is in `solution/notebooks/whole_world_validation.ipynb` and `rebel_decode.diagnostics.validation`. It uses worlds 0001-0007 to choose uncertainty and freezes that choice for 0008-0010. No row-level split is used. Baselines use only public messages: individual LOC carry-forward, individual LOC interpolation, and the same two methods after pooling same-time LOC reports within explicitly COT-connected groups.
+
+- Carry-forward selected uncertainty 1.0, with mean development score 23.32 per world and mean coverage 36.4%.
+- Linear interpolation selected uncertainty 0.25, the bottom of the tested uncertainty grid, with mean development score 32.28 and mean coverage 37.4%. Its development scores vary sharply between worlds, including one large outlier, so this is not a stable calibrated choice.
+- On held-out worlds, carry-forward scores were 34.21, 19.37, and 30.23 for 0008-0010. Interpolation scored 2.57, 0.001, and 123.38. The last interpolation result dominates its arithmetic mean; the per-world spread argues against calling it a general winner.
+
+The individual LOC-only baselines cover roughly one-third of all rebel-times. They remain the point of comparison for the COT-group variants below, which transfer LOC evidence only across explicitly linked passengers.
+
+### Initial COT-group comparison
+
+- COT-group carry-forward selected uncertainty 0.5, with development mean score 136.33 and mean coverage 87.6%. COT-group interpolation selected 0.5, with mean score 131.96 and mean coverage 89.0%.
+- On worlds 0008-0010, COT-group carry-forward scored 221.61, 31.89, and 221.46, with coverage 69.4%, 96.7%, and 99.1%. COT-group interpolation scored 73.34, 42.49, and 227.65, with coverage 69.4%, 100%, and 100%.
+- Group pooling substantially increases coverage and total score, but per-prediction scores and outcomes vary by world. These are partial models: components are formed only from observed COT links, and disconnected components are not guessed to share a ship.
+
+Treat the 0008-0010 numbers as exploratory rather than a fresh blind test: all ten worlds were already used in earlier pattern, route, leak, and star-ID investigations. The split still prevents row-level leakage inside this experiment, but it does not erase prior exposure to those worlds. Reserve a new dataset or freeze every model decision before using a future holdout for final performance claims.
+
+### Nearby LOC/NEA anchor experiment
+
+The new `CotLocNearbyNea` predictor pairs a group's NEA message with its nearest same-group LOC report within three time steps. It can reuse other events from the same COT group, while excluding the target event and target-time LOC as direct same-group anchors. Nearby star IDs are weighted by an empirical probability of separation at most 50 units, fitted from the other six development-world truth star catalogs for each target world. Only those pooled probabilities, not training-world star coordinates, are passed to the public-only predictor. The weighted ship-region estimates and 25% LOC/NEA blend remain heuristic and do not enforce nearest-star or movement geometry.
+
+Using world 0001-0007 leave-one-world-out fits for the ID prior and the same fixed uncertainty 0.5, mean per-world scores were 131.96 for COT/LOC interpolation, approximately 131.96 for the original NEA model, and 160.64 for nearby NEA. Nearby-model scores by world were 30.326, 234.039, 86.315, 321.345, 273.401, 107.472, and 71.565. The score gain is concentrated in 0004 and 0005. On the same rebel-times as the LOC baseline, mean per-world position errors were 65.00 units for the baseline and 64.88 for nearby NEA; newly covered rows can be substantially less accurate. Coverage increased from 78.8% to 79.8% in 0001 and from 79.3% to 80.1% in 0007, while full-coverage worlds remained full.
+
+The new model changed or added estimates at 366 of 537 NEA events in 0001, compared with four for the original NEA model. Across the seven worlds it changed or added 2,301 of 3,089 events versus 198 for the original. This is a measure of how often the model used NEA, not accuracy or independent evidence.
+
+These are exploratory results, not a calibrated posterior or an unbiased final estimate: uncertainty 0.5 was selected using the same development worlds, and other model settings were fixed without nested selection. Nearby same-group anchors share evidence with the LOC baseline even after direct target-time exclusions. Preserve worlds 0008-0010 from further development and compare on a fresh evaluation set for final claims. Reproduce with `python -m rebel_decode.diagnostics.nea_smoother --compare-nearby`; inspect world 0001 with `python -m rebel_decode.plotting --compare-nearby`.
+
+### Smoother, score gain, and uncertainty review
+
+Using only development worlds 0001-0007, compare group carry-forward, offline linear interpolation, offline nearest LOC, and nearby NEA. In each target-world fold, select score-tuned uncertainty from the other six worlds using the fixed grid in `score_analysis.py`. The nearby-NEA ID prior excludes the target world and its uncertainty is borrowed from the other-world LOC interpolation errors, not independently tuned for NEA. Predictions use only the target world's public messages; truth is used to score and measure errors. The model family and analysis were developed on these worlds, so these are exploratory development results, not a final unbiased performance claim.
+
+| Predictor | Mean score | Mean prediction coverage | Mean 3D error on predicted rows |
+|---|---:|---:|---:|
+| COT carry-forward | 130.58 | 87.6% | 83.57 |
+| COT interpolation | 124.65 | 89.0% | 65.00 |
+| COT nearest LOC | 122.26 | 89.0% | 68.87 |
+| Nearby NEA | 147.03 | 89.4% | 67.02 |
+
+These are equal-weighted means across seven worlds; each score uses a score-tuned uncertainty of either 0.5 or 0.75 selected on the other worlds. Error is calculated on each predictor's covered rows, so comparisons across different coverage are not strictly paired. Interpolation had lower mean position error than nearest LOC in each of the seven worlds, but nearest LOC scored higher in worlds 0001 and 0005. Carry-forward has lower coverage because it does not predict before the first LOC. This limited comparison does not establish that interpolation is mathematically optimal; it demonstrates that the best tested method depends on the objective and world.
+
+At fixed `sigma=0.5`, the nearby-NEA score gain is highly concentrated. In world 0004, a single truth ship-time, `ShipID_00002` at t=461, contributes +88.69 of the total +95.81 gain: error falls from 5.71 to 0.54 units for 11 passengers. On 283 changed paired ship-times, error improves in 209 and worsens in 74. In world 0005, `ShipID_00001` at t=367 contributes +143.61, with error falling from 2.32 to 0.50 units for 15 passengers; the total gain is +104.84 because other events lose score, including -67.69 at t=204. On 498 changed paired ship-times, error improves in 318 and worsens in 180. Ship-time aggregation avoids counting passengers as independent, but observations can still be correlated over time.
+
+The largest world 0004 gain uses 14 nearby-anchor rows from the same COT component, representing 14 distinct source component/time/star keys and 12 source component/LOC-time keys. The largest world 0005 gain uses 141 anchor rows, all from one component, representing 113 source component/time/star keys and 63 source component/LOC-time keys. These are correlated, reused observations, not independent evidence; later public observations are valid here because reconstruction is offline.
+
+For interpolation, `sigma=0.5` puts only about 0.05% of predicted rows inside the nominal 68% 3D Gaussian radius, averaged across worlds. An alternative empirical 68%-radial setting fitted on the other six worlds chooses `sigma` about 18-20: target-world 68% coverage averages 67.8% but ranges from 52.7% to 79.8%, and nominal 95% coverage averages only 80.1%. Its mean assignment score is 3.87 versus 124.65 for score-tuned uncertainty. Matching one coverage level is therefore not full Gaussian calibration, and score-optimal uncertainty is not necessarily a meaningful confidence statement. These percentages are among predicted rows, distinct from the prediction coverage in the table.
+
+Reproduce the diagnostics with `python -m rebel_decode.diagnostics.score_analysis --world 0004 --world 0005` and `python -m rebel_decode.diagnostics.score_analysis --smoothers`; the notebook `solution/notebooks/whole_world_validation.ipynb` contains the tables and score-versus-error plot. Worlds 0008-0010 were not opened for these experiments.
+
+### Frozen evaluation of the selected model
+
+After the development comparison, the selected settings were frozen before this run: COT-group LOC carry-forward; nearby NEA/LOC anchors with a maximum gap of 3 time steps; 25% NEA blend; ID-gap prior fitted on truth star catalogs from worlds 0001-0007 only, with maximum ID gap 20 and 50-unit proximity threshold; and fixed `sigma=0.5`. The seven development catalogs supply pooled ID-gap probabilities, never target-world star coordinates. The model uses each evaluation world's complete public stream for offline reconstruction. All three evaluation predictions were constructed before reading any of their truth files for this run.
+
+| World | Score | Predicted rows / expected rows | Prediction coverage | Mean 3D error | Median 3D error | 95th-percentile 3D error | Observed 68% radial coverage |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 0008 | 221.9456 | 25,175 / 36,000 | 69.93% | 68.72 | 25.26 | 396.52 | 0.155% |
+| 0009 | 31.9214 | 29,153 / 30,000 | 97.18% | 161.11 | 33.54 | 769.23 | 0.000% |
+| 0010 | 221.4367 | 30,779 / 31,000 | 99.29% | 93.19 | 28.91 | 576.05 | 0.117% |
+| Equal-weighted world mean | 158.4345 | - | 88.80% | 107.67 | 29.24 | 580.60 | 0.091% |
+
+The median and 95th-percentile entries in the final row are averages of world-level statistics, not pooled quantiles. Prediction coverage counts all rebel-times; radial coverage is calculated only on predicted rows and is not the same measure. At `sigma=0.5`, mean observed coverage is 0.091% for a nominal 68% Gaussian region and 0.140% for a nominal 95% region. The assignment score is not a measure of average position accuracy, and the low score and large tail error in 0009 show substantial world-to-world variation. The fixed uncertainty is unsuitable as a calibrated confidence statement.
+
+The three worlds were reserved after prior exploratory work, but had been inspected earlier. Their frozen-run results are therefore not a pristine blind performance estimate, and three worlds are too few for a strong generalization claim. Do not select or retune models using these results; a genuinely fresh evaluation dataset is needed for final unbiased claims. The comparison with the development mean score 161.69 is approximate: the development estimate used leave-one-world-out ID-prior fits, whereas this evaluation fitted the prior on all seven development worlds.
+
+The reproducible command is `python -m rebel_decode.diagnostics.frozen_evaluation`; re-running it reads the evaluation truth again. The selected model has not yet been fitted and written as an assignment answer.
 
 
 ## Reading the Assignment Hints
@@ -79,24 +214,101 @@ These are promising ways to expose the hidden structure. They are hypotheses to 
 
 ### Ship count, speed, and routes
 
-The assignment does not publish ship IDs or the number of ships, so its exact count is hidden. In the labeled worlds, count the true ships and compare their passenger counts and movement patterns. For the assignment, `COT` links provide permanent same-ship evidence; connected groups give a lower bound on the number of ships, but disconnected groups may still belong to one ship if nobody ever linked them by a broadcast. Combine these links with compatible location evidence and movement tracks before deciding whether groups can be merged.
+The assignment does not publish ship IDs or the number of ships, so its exact count is hidden. In the labeled worlds, count the true ships and compare their passenger counts and movement patterns. For the assignment, `COT` links provide permanent same-ship evidence. Disconnected groups are not necessarily on different ships, so the number of connected groups is not a lower bound on the ship count. Combine these links with compatible location evidence and movement tracks before deciding whether groups can be merged.
 
 To test a speed or route rule, derive each labeled ship's per-time displacement, speed, stationary intervals, nearest-star sequence, and transitions between star clusters. Compare candidate explanations: one common speed, a ship-specific speed, a position- or time-dependent speed, and repeated or constrained routes. Check whether each rule predicts held-out trajectories better than a simple constant-velocity or persistence baseline. The hint says movement is not completely random, but does not tell us which of these mechanisms is responsible.
 
+**Verified movement rule:** Across the ten labeled worlds, all 2,702 steps whose endpoint was not marked `at_destination` moved exactly 100 units per time step (within floating-point precision). When the endpoint was marked as a destination, the final step used the remaining distance, including zero-length stops. Comparing each step to the next recorded destination gives `speed = min(distance_remaining, 100)` for all 47,942 transitions with a known arrival ahead; the final 10 log steps have no later arrival to check. The package helper `rebel_decode.step_toward_destination(current, destination)` implements this rule when the destination is known, but predicting the destination remains a separate problem.
+
 ### Passenger lists
 
-Passenger membership is fixed by the world rules: rebels do not enter or leave ships or switch ships. Thus one reliable same-ship assignment applies across the full timeline. Every observed `COT` pair is a must-link between two passengers. However, the absence of a link is not evidence that two rebels are on different ships; some passengers may never name one another. Recover complete lists as connected groups only when the evidence supports that grouping, and report uncertain/unlinked rebels separately during analysis.
+Passenger membership is fixed by the world rules: rebels do not enter or leave ships or switch ships. 
+Thus one reliable same-ship assignment applies across the full timeline. 
+Every observed `COT` pair is a must-link between two passengers. 
+However, the absence of a link is not evidence that two rebels are on different ships; some passengers may never name one another. 
+Recover complete lists as connected groups only when the evidence supports that grouping, and report uncertain/unlinked rebels separately during analysis.
 
 ### Leak types and rates
 
-Each rebel has a message flavour, so count both total broadcasts by type and broadcasts per rebel. Our parser confirms 539 NEA, 394 LOC, and 305 COT messages out of 1,238 in the assignment stream. Message totals alone do not say which type is most useful: LOC gives noisy coordinates directly, NEA gives a nearest-star constraint, and COT helps identify the ship group.
+Each rebel has a message flavour, so count both total broadcasts by type and broadcasts per rebel. 
+Our parser confirms 539 NEA, 394 LOC, and 305 COT messages out of 1,238 in the assignment stream. 
+Message totals alone do not say which type is most useful: LOC gives noisy coordinates directly, NEA gives a nearest-star constraint, and COT helps identify the ship group.
 
 The initial exposure analysis finds no repeatable time-bin trend after normalizing within each rebel, but finds strong coordinate-specific spatial trends that repeat across worlds. Fit simple per-rebel-baseline models with the candidate axes, then compare them with time-only and time-plus-position alternatives on held-out worlds. Because position and time are linked by movement, avoid interpreting marginal time bins as a time effect without controlling for location.
 
 ### Is movement non-random?
 
-The prompt explicitly signals that it is. Our first diagnostic says straight-line constant-velocity extrapolation is worse than persistence, especially at 5- and 10-step horizons. This points away from smooth constant-speed travel, but does not rule out waypoint routes or predictable departures/arrivals. Next inspect destination flags and star/cluster transitions, then compare those route models against persistence on held-out worlds and using only broadcast-derived starting positions.
+The prompt explicitly signals that it is. Our first diagnostic says straight-line constant-velocity extrapolation is worse than persistence, especially at 5- and 10-step horizons. This points away from smooth constant-speed travel, but does not rule out waypoint routes or predictable departures/arrivals. 
+Next inspect destination flags and star/cluster transitions, then compare those route models against persistence on held-out worlds and using only broadcast-derived starting positions.
 
 ### What matters most to the scored solution
 
 The strongest potential leverage is the combination of fixed passenger groups and shared ship motion: one accurate position can constrain every passenger on that ship at that time. Route and speed regularities may fill gaps between observations. Leak-rate structure can tell us where and when evidence is likely, but should primarily guide confidence and validation rather than be mistaken for a position observation. Keep ship-count, route, leak-rate, and accuracy findings separate, and record held-out results for each.
+
+
+## Conclusions: Passengers, Routes, and Star Names
+
+These findings combine the assignment rules with exploratory checks on the ten labeled worlds and the assignment public stream. 
+Truth-derived route and star statistics describe the labeled worlds; they are not yet evidence that a public-only model improves held-out scores.
+
+### 1. Who is on each ship?
+
+- **Passengers do not get on, get off, or change ships during the recorded period.** This is an explicit world rule. As a consistency check, all 16,108 truth messages across the ten labeled worlds had the same ship ID as the corresponding rebel's fixed truth assignment. The truth format gives a fixed assignment rather than boarding events, so it cannot independently reveal unlogged changes.
+- A `COT` message names someone on the messenger's ship; it does not itself give a coordinate. Because membership is fixed, each pair is a same-ship constraint for the entire timeline, not only the broadcast time. Same-ship links are transitive, so connected components of a graph of names and COT links are confirmed groups.
+- All 5,637 COT broadcasts in the labeled worlds linked passengers assigned to the same truth ship. Connected components recovered the complete passenger list for 44 of the 48 labeled ships. This does not guarantee complete recovery for a new world.
+- The assignment has 305 COT broadcasts, but only 28 distinct undirected pairs. Its 28 observed names form four linked groups of 6, 6, 5, and 5, plus six unlinked names. Each linked group includes at least one LOC and one NEA messenger. COT mentions do not identify anyone beyond those 28 observed broadcasters in this assignment stream.
+- Separate components may still be on the same ship. Neither a missing link nor a different NEA star report at different times proves otherwise. At the same time, a close position alone does not prove a shared ship: different ships may visit the same locations. Treat possible component merges as uncertain hypotheses and test them against multiple time-aligned observations, movement constraints, and truth in development worlds. The 28 observed names need not be all passengers.
+
+**Model idea:** Build COT components using all public messages, including named passengers who do not broadcast. Represent each component with a shared trajectory and pool its LOC and NEA reports by time. Infer possible merges separately, with confidence, instead of treating disconnected components as distinct ships. If using the complete message stream to infer membership, describe the result as offline reconstruction; real-time predictions could only use links observed so far.
+
+### 2. Do ships follow the same routes?
+
+- Ships do use some of the same places and directed transitions, but this is not evidence that they follow one common route. In a truth-only exploratory check, world 0001 had 72 distinct stars visited by at least two ships, and world 0008 had 257. Restricting transitions to consecutive time steps where both endpoints were exactly matched to catalog stars, respectively 40 of 2,587 and 72 of 4,116 distinct directed transitions were used by more than one ship. These counts do not measure all possible transitions: en-route steps and positions differing slightly in floating-point representation were excluded.
+- Repeated visits also occur within ships. Many at-destination rows are successive visits to different stars, so a stationary-period count alone would miss much of the route structure. The overlap measurements are descriptive: we have not established the rate expected by chance, common route sequences, or reliable prediction of the next destination.
+- The existing speed analysis shows persistence from a true position beats constant-velocity extrapolation at 1-, 5-, and 10-step horizons on median error. This does not prove persistence is the best public-data reconstruction method; it warns against extrapolating a direction indefinitely.
+
+**Movement rule and its use:** The helper `rebel_decode.step_toward_destination` advances toward a *known* destination by at most 100 units. A separate vector check against the next truth position marked at destination matched all 47,942 consecutive transitions with a future recorded arrival; the largest 3D error was about 1.61e-13. This check uses future truth to identify the destination. It does not show that the public messages identify it, and the final transition for each ship had no later recorded arrival to check.
+
+**Stops and direction changes:** A further check compared the directions of consecutive non-stationary movement steps in all ten labeled worlds. A step was treated as stationary if its displacement was at most 1e-6 units, and a direction change was counted when its angle exceeded 1 degree.
+
+- After one or more stationary steps, 4,121 of 4,122 comparable movements changed direction. Of those 4,122 stationary periods, 3,715 lasted one step, 362 lasted two, 40 lasted three, four lasted four, and one lasted five. Periods without an observable moving step on both sides were excluded.
+- When a moving step ended at a destination and the next step moved immediately, 36,491 of 36,492 cases changed direction. Arrival therefore does not require a separate stationary time step.
+- When a moving step ended en route and the next step also moved, none of 2,700 cases changed direction by more than 1 degree.
+
+The observed pattern is **straight movement toward a destination at `min(100, remaining distance)`, arrival, an optional stationary period, then another straight leg**. Turns at destinations are extremely common but are not an absolute rule: one comparable case in each arrival category changed by at most 1 degree. These results describe labeled data, and the destination flags are not available in the assignment's public messages.
+
+The no-pause case below the 1-degree cutoff was a real small turn, not an invalid record: in world 0004, `ShipID_00000` traveled from `StarID_01428` at time 609 via `StarID_01438` at time 610 to `StarID_01434` at time 611, changing direction by approximately 0.967 degrees. All three positions match distinct catalog stars. Do not remove the case to claim a universal turn rule.
+
+**Pause probability and duration:** Among 40,616 moving arrivals for which the next time step was observed, 4,124 (10.15%) were followed by a stationary step; the remainder moved immediately. The world-level pause rates in the complete-episode analysis ranged from 9.6% to 11.3%, with no clear time trend across five broad intervals. The complete-episode analysis excluded 46 right-censored arrivals or pauses; an initial-pause probability can include two of those pauses because their first stationary step was observed, but their eventual durations remain unknown.
+
+Of the 4,122 pauses with an observed ending, 3,715 lasted one stationary step, 362 lasted two, 40 lasted three, four lasted four, and one lasted five. After the first stationary step, 407 of 4,122 complete pauses continued for another step (9.9%). The initial and continuation rates suggest, but do not prove, a roughly 10% chance of staying for another step at each opportunity. A geometric pause model with an approximately 90% departure probability is a provisional prior, not an established generator or proof of independent decisions.
+
+Simple exploratory predictors using arrival-step distance, the preceding arrival's pause, or the destination's neighbor count did not meaningfully improve on a constant pause-rate baseline in worlds 0008-0010. A separate within-world check using previous visits to the same star also did not improve its baseline. These comparisons used truth-derived arrivals and destination information, and all ten worlds have been explored, so they are not untouched end-to-end public-only validation. Treat the results as limited evidence against those particular simple predictors, not proof that no better rule exists.
+
+For reconstruction, use the rule to reject candidate paths that cannot cover a given distance in the available time, allowing for LOC measurement error. Consider candidate star destinations and allow for intermediate destinations and pauses; the straight-line rule applies to one known destination, not necessarily an entire gap between broadcasts. Since the assignment contains all times, future public observations may help constrain earlier positions, provided the method is clearly labeled offline. Compare constrained reconstruction against simple group-level persistence and interpolation, with uncertainty calibrated from development worlds.
+
+### 3. Do star names contain useful information?
+
+- Star IDs are world-specific identifiers: the earlier catalog comparison found that shared IDs in world 0001 and each other labeled world do not have matching coordinates. A training-world coordinate for `StarID_00155` cannot be used directly for that ID in the assignment.
+- There is nevertheless a strong *within-world* association between ID proximity and physical proximity. Across all ten labeled star catalogs, consecutive IDs had a pooled median separation of **31.3 units**, versus **620.5 units** for a seeded sample of random distinct star pairs. **67.6%** of consecutive-ID pairs were within 50 units, versus **0.57%** of sampled random pairs. Every labeled world showed the same qualitative pattern.
+- Proximity is not guaranteed. In a further pooled check, IDs differing by 5 had a median separation of 37.8 units, while those differing by 20 had a median separation of 530.9 units. ID sequence boundaries and isolated stars can produce large jumps. The tests do not establish an exact naming rule, coordinates, or a hard distance threshold.
+
+**Model idea:** Treat numeric ID distance as a probabilistic, world-relative clue to nearby stars or clusters. A NEA message says a named star is nearest to the ship; it does not place the ship exactly at that star. Use linked LOC observations near NEA times to infer approximate locations or cluster regions, then use repeated NEA names and nearby IDs to share information. Account for the time gap and movement uncertainty, and avoid using this soft clue as proof that two ships are the same.
+
+### Offline reconstruction from a complete public history
+
+The task is not a real-time forecast: we receive a world's public message stream for the whole time range and reconstruct positions throughout that history. We do not receive the actual movement history, ship assignments, destinations, or star coordinates for the assignment. Later public messages can inform earlier positions; this is offline smoothing, not prediction using only information available at that earlier time.
+
+For example, LOC reports at times 100 and 110 can both constrain the ship's position at time 105. The 100-unit speed limit restricts plausible paths, but does not imply a straight line between reports: the ship could visit intermediate destinations, turn, or pause. LOC reports are noisy, so treat them as uncertain observations rather than exact positions.
+
+Use the complete public COT graph to establish persistent same-ship constraints, including links first reported late in the stream. Pool linked passengers' LOC and NEA reports and reconstruct plausible ship trajectories jointly across time. Repeated NEA names and ID proximity may help infer the assignment's own star locations or regions, but neither a nearest-star label nor a training-world star catalog directly supplies assignment coordinates. At possible destinations, the exploratory pause rate can serve as a tentative prior while later observations update the relative plausibility of pausing and moving paths. Keep alternative paths or calibrated uncertainty where the public evidence does not resolve them, and evaluate position and uncertainty choices with the assignment scoring rule.
+
+Validation should mirror this offline setting: allow the model to use each evaluation world's entire public stream, including messages later than the reconstructed time. The evaluation world's truth positions, ship IDs, and star catalog must remain hidden from prediction and be used only for evaluation. Select model choices and uncertainty settings on separate development worlds, while acknowledging the exploratory exposure of the existing worlds described below.
+
+### 4. How to test the combined approach
+
+1. Establish COT components from public data and compare inferred same-ship pairs, complete groups, and unlinked passengers against labeled truth. Do not use truth ship assignments in prediction.
+2. Compare the existing LOC-only baselines with group-level LOC pooling. Report overall score, per-world score, coverage, position error, and uncertainty calibration; distinguish gains from transferred observations from gains due to any new trajectory method.
+3. Add movement constraints and candidate destinations, then separately add NEA and ID-proximity evidence. Test each addition against the preceding baseline, including cases with sparse LOC messages and different ships sharing stars.
+4. Fit ID-distance relationships and select model settings using development worlds. The existing split uses 0001-0007 for development and 0008-0010 for evaluation; some exploratory statistics above include all ten worlds, so those worlds are no longer untouched for every hypothesis. Use a fresh held-out evaluation if possible, and report this exploratory exposure when interpreting results.
+5. Apply the selected public-only method to the assignment. Report confirmed COT groups separately from inferred merges, and preserve uncertainty for unlinked passengers and poorly constrained times. Do not claim an exact ship count, a common route, or a decoded assignment star catalog without supporting evidence.

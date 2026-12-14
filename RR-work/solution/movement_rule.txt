@@ -1,0 +1,31 @@
+Rebel Rescue Movement Rule
+===========================
+
+Observed rule
+-------------
+For each consecutive movement step with a known next destination, let d be
+its remaining 3D distance. The ship travels min(d, 100) units toward that
+destination during the time step. If d is greater than 100, it travels 100
+units. If d is 100 or less, it reaches the destination exactly.
+
+Evidence
+--------
+This rule matched all 47,942 consecutive transitions with a later recorded
+arrival across the ten labeled worlds. The maximum difference between the
+observed step length and min(d, 100) was below 1e-12 units. All 2,702 steps
+whose endpoint was not marked at_destination travelled 100 units. Of the
+45,250 destination-flagged steps, about 10.3% were stationary. The final ten
+log steps had no later recorded arrival and were not included in the rule
+check.
+
+Limit
+-----
+The assignment does not reveal the destination directly. This rule advances
+a ship toward a known destination; it does not infer that destination from
+public broadcasts. The result is observed in the labeled examples and should
+be validated against the hidden-world assumptions before being relied on.
+
+Notebook plots
+--------------
+See pattern_analysis.ipynb, especially "Ship Speed: En Route vs. At
+Destination" and "Does Speed Follow min(Distance Remaining, 100)?".
