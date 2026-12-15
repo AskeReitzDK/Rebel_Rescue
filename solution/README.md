@@ -73,6 +73,18 @@ In world 0001, the new model changed or added predictions at 366 of 537 NEA even
 
 `python -m rebel_decode.diagnostics.score_analysis --smoothers` compares carry-forward, interpolation, nearest LOC, and nearby NEA with uncertainty selected on the other six development worlds. With score-tuned uncertainty, their mean scores are 130.58, 124.65, 122.26, and 147.03 respectively; mean 3D errors on predicted rows are 83.57, 65.00, 68.87, and 67.02 units. Coverage differs, particularly for carry-forward. For interpolation, an alternative empirical 68%-radial fit achieves 67.8% mean coverage at that level but only 80.1% at the nominal 95% level, with mean score 3.87. These are exploratory results, not proof of optimality or full uncertainty calibration. The nearby model uses uncertainty fitted from other-world LOC interpolation errors.
 
+## Assignment Answer Candidate
+
+Generate `solution/assignment_answer.txt` from `RR/out/assignment_public.txt` with:
+
+```powershell
+python .\solution\generate_assignment_answer.py
+```
+
+The generator fits the star-ID proximity prior from training catalogs 0001-0007 only, then applies COT-group LOC carry-forward with nearby NEA anchors (maximum time gap 3, 25% blend). It writes only supported rebel-time estimates, with six whitespace-separated columns and no header. The current file contains 24,682 rows for all 28 observed rebels (88.15% of their 28,000 possible rows). It does not read assignment truth. If the default output exists, choose another `--output` or explicitly pass `--overwrite`.
+
+This is a candidate, not an officially scored or well-calibrated answer. Its fixed uncertainty is 0.5; on the previously explored worlds 0008-0010, only about 0.09% of predictions landed within the nominal 68% radial region. Those worlds were not a pristine blind test, and no truth file for the graded assignment is available here to calculate its official score. The full model and limitations are summarized in `solution/assignment_submission_notes.md`.
+
 ## 3D Model Comparison
 
 Run `python -m rebel_decode.plotting --stars-only` to create `solution/plots/world_0001_stars.html`, an interactive 3D view of every star in world 0001's truth catalog. These coordinates are available for labeled-world analysis only, not for the assignment universe.
@@ -81,7 +93,7 @@ With the optional plotting dependencies installed, run `python -m rebel_decode.p
 
 `NEA anchors (LOC-derived)` marks the anchor locations used by the experimental model for the selected ship. The slider filters them by the target NEA event time, not the source observations' times. Each anchor is a median of source-ship LOC estimates associated with an NEA star label, not a known star coordinate; hover to inspect the target star, anchor star, ID gap, and heuristic weight.
 
-Predictors in `rebel_decode.predictors` implement a common `predict(public_info, max_time)` interface. The NEA variant blends a provisional 25% region estimate into LOC/COT estimates only at supported NEA event times; for a group without LOC it produces estimates only at those times. This choice is not calibrated, does not enforce nearest-star geometry, and leaves uncertainty unset. It is an experiment for visualization, not a finished submission model. On world 0001, NEA changed or added 32 rebel-time estimates; at a fixed illustrative uncertainty of 0.5, both models scored 30.3251.
+Predictors in `rebel_decode.predictors` implement a common `predict(public_info, max_time)` interface. The original NEA region variant blends a provisional 25% estimate only at supported NEA event times; for a group without LOC it produces estimates only at those times. This choice is not calibrated and does not enforce nearest-star geometry. It remains an experiment; the separate nearby-NEA candidate configuration and its caveats are documented above. On world 0001, the original NEA variant changed or added 32 rebel-time estimates; at a fixed illustrative uncertainty of 0.5, both models scored 30.3251.
 
 Run `python -m rebel_decode.plotting --compare-nearby` to create `solution/plots/world_0001_nearby_nea.html` with the nearby-anchor variant added. Its ID prior is fitted only on worlds 0002-0007, and world 0001 truth is used only for the displayed reference path. Original-model anchors are labeled separately; enable `Nearby NEA anchors (optional)` in the legend to see the new model's LOC-derived anchors and their source times.
 
