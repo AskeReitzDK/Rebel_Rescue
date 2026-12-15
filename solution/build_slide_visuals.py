@@ -282,11 +282,65 @@ def make_movement_plot() -> Path:
     return path
 
 
+def make_carry_interpolation_diagram() -> Path:
+    width, height = 1600, 820
+    image = Image.new("RGB", (width, height), COLORS["paper"])
+    draw = ImageDraw.Draw(image)
+    panels = [(55, 35, 770, 750), (830, 35, 1545, 750)]
+    for panel in panels:
+        draw.rounded_rectangle(panel, radius=18, fill="#F3F6F7", outline=COLORS["grid"], width=2)
+
+    draw.text((95, 78), "CARRY-FORWARD", font=font(21, True), fill=COLORS["blue"])
+    draw.text((870, 78), "INTERPOLATION", font=font(21, True), fill=COLORS["teal"])
+    draw.text((95, 122), "Seneste LOC holdes fast frem til næste.", font=font(18), fill=COLORS["ink"])
+    draw.text((870, 122), "Forrige og næste LOC forbindes over tid.", font=font(18), fill=COLORS["ink"])
+
+    left_points = ((200, 425), (620, 250))
+    right_points = ((975, 425), (1395, 250))
+    axis_y = 545
+    for x1, x2 in ((125, 735), (900, 1510)):
+        draw.line((x1, axis_y, x2, axis_y), fill=COLORS["muted"], width=3)
+        draw.polygon(((x2, axis_y), (x2 - 12, axis_y - 7), (x2 - 12, axis_y + 7)), fill=COLORS["muted"])
+    for x, y in (left_points + right_points):
+        draw.line((x, y + 14, x, axis_y), fill=COLORS["grid"], width=2)
+        draw.ellipse((x - 11, y - 11, x + 11, y + 11), fill=COLORS["navy"], outline=COLORS["paper"], width=3)
+    draw.text((left_points[0][0] - 33, axis_y + 17), "t₀", font=font(17), fill=COLORS["ink"])
+    draw.text((left_points[1][0] - 33, axis_y + 17), "t₁", font=font(17), fill=COLORS["ink"])
+    draw.text((right_points[0][0] - 33, axis_y + 17), "t₀", font=font(17), fill=COLORS["ink"])
+    draw.text((right_points[1][0] - 33, axis_y + 17), "t₁", font=font(17), fill=COLORS["ink"])
+    draw.text((655, axis_y + 17), "tid →", font=font(17, True), fill=COLORS["muted"])
+    draw.text((1430, axis_y + 17), "tid →", font=font(17, True), fill=COLORS["muted"])
+
+    x0, y0 = left_points[0]
+    x1, y1 = left_points[1]
+    draw.line((x0, y0, x1, y0), fill=COLORS["blue"], width=8)
+    draw.line((x1, y0, x1, y1), fill=COLORS["blue"], width=8)
+    draw.line((x1, y1, 735, y1), fill=COLORS["blue"], width=8)
+    draw.line((x0, y0, 125, y0), fill=COLORS["blue"], width=3)
+    draw.line((x1, y1, 735, y1), fill=COLORS["blue"], width=3)
+
+    x0, y0 = right_points[0]
+    x1, y1 = right_points[1]
+    draw.line((900, y0, x0, y0), fill=COLORS["teal"], width=4)
+    draw.line((x0, y0, x1, y1), fill=COLORS["teal"], width=8)
+    draw.line((x1, y1, 1510, y1), fill=COLORS["teal"], width=4)
+
+    draw.text((95, 620), "Mellem LOC-meldinger: samme position.", font=font(16), fill=COLORS["ink"])
+    draw.text((870, 620), "Bruger også senere LOC: offline smoothing.", font=font(16), fill=COLORS["ink"])
+    draw.text((95, 690), "Ved kanterne udvides nærmeste observerede LOC.", font=font(15), fill=COLORS["muted"])
+    draw.text((870, 690), "Tegnede spor er skematiske, ikke måledata.", font=font(15), fill=COLORS["muted"])
+
+    path = OUTPUT_DIR / "carry_interpolation.png"
+    image.save(path)
+    return path
+
+
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     print(make_star_map())
     print(make_signal_plot())
     print(make_movement_plot())
+    print(make_carry_interpolation_diagram())
 
 
 if __name__ == "__main__":

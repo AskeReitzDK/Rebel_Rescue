@@ -1,4 +1,4 @@
-"""Finish the saved version 4 ODP without modifying it."""
+"""Add the carry/interpolation explanation to saved version 12."""
 
 from __future__ import annotations
 
@@ -14,17 +14,47 @@ import odp_deck_builder as deck
 
 
 FOLDER = Path(__file__).resolve().parent
-SOURCE = FOLDER / "Rebel_Rescue_presentation_updated_10.odp"
+SOURCE = FOLDER / "Rebel_Rescue_presentation_updated_12.odp"
 OUTPUT = deck._next_output_path()
 PROJECT_ROOT = FOLDER.parents[1]
 VISUALS = PROJECT_ROOT / "solution" / "plots"
 STAR_MAP = VISUALS / "stars.png"
 SIGNAL_PLOT = VISUALS / "signal_rate_plot.png"
 MOVEMENT_PLOT = VISUALS / "movement_rule_plot.png"
+CARRY_DIAGRAM = VISUALS / "carry_interpolation.png"
 
 
 def _text(shape):
     return deck.shape_text(shape)
+
+
+def _page_has_prefix(page, prefix: str) -> bool:
+    return any(
+        _text(page.getByIndex(index)).startswith(prefix)
+        for index in range(page.getCount())
+    )
+
+
+def _apply_presentation_fonts(pages) -> None:
+    for page_index in range(pages.getCount()):
+        page = pages.getByIndex(page_index)
+        for shape_index in range(page.getCount()):
+            shape = page.getByIndex(shape_index)
+            text = _text(shape)
+            if not text:
+                continue
+            y = shape.getPosition().Y
+            if text == "Rebel Rescue" or (page_index > 0 and 1300 <= y < 2600):
+                family = "Georgia"
+            else:
+                family = "Candara"
+            try:
+                cursor = shape.createTextCursor()
+                cursor.gotoStart(False)
+                cursor.gotoEnd(True)
+                cursor.CharFontName = family
+            except Exception:
+                shape.CharFontName = family
 
 
 def _clear_body(page) -> None:
@@ -146,6 +176,41 @@ def _update_movement_page(document, page, context, uno) -> None:
     )
 
 
+def _add_carry_interpolation_page(document, page, context, uno) -> None:
+    deck.add_slide_frame(
+        document,
+        page,
+        uno,
+        "Trin 10 · To måder at udfylde LOC-huller",
+        "Carry-forward og interpolation",
+        "Offentlige LOC-observationer i dokumenterede COT-grupper.",
+        9,
+    )
+    _add_png(
+        document,
+        page,
+        context,
+        uno,
+        CARRY_DIAGRAM,
+        1.8,
+        2.85,
+        30.0,
+        11.6,
+        "Schematic comparison of carry-forward and linear interpolation between LOC observations.",
+    )
+    deck.add_takeaway(
+        document,
+        page,
+        uno,
+        "Forskellen",
+        "Carry ser bagud; interpolation bruger også senere offentlige LOC-beskeder.",
+    )
+    deck.set_notes(
+        page,
+        "Begge metoder udfylder manglende tider for en COT-gruppe med LOC-observationer. Carry-forward holder den seneste observerede position fast indtil næste LOC og bruger dermed kun tidligere eller samtidig evidens; den kan overse bevægelse mellem målingerne. Lineær interpolation fordeler ændringen mellem forrige og næste LOC efter tid og ser derfor også på senere offentlige beskeder. Det er en offline rekonstruktion, ikke en online prognose. Før første og efter sidste observation udvides den nærmeste LOC. Diagrammet er skematisk, ikke observerede koordinater.",
+    )
+
+
 def _update_test_page(document, page, uno) -> None:
     _clear_body(page)
     deck.add_rectangle(document, page, uno, 2.0, 3.05, 12.8, 4.7, "blue_pale")
@@ -216,10 +281,6 @@ def _remove_score_blindness_caveat(document, page, uno) -> None:
     deck.set_notes(
         page,
         "Tabellen viser summen af den eksisterende per-world assignment score for hver fast modelkonfiguration; det er ikke én score over sammenlagt truth. Intervallerne indeholder henholdsvis 7, 3 og 10 verdener, så totalsummer på tværs af forskellige kolonner bør ikke sammenlignes som gennemsnit. Modelkonfigurationerne bruger de usikkerheder, der står i modelnavnene. Den nærliggende NEA-model bruger sin star-ID-prior fra verdenerne 0001–0007.",
-    )
-    deck.set_notes(
-        page,
-        "NEA meddeler nærmeste stjernes navn, ikke skibets position. Billedet viser stjernekataloget i træningsverden 0001 og er kun til at illustrere, at der findes klynger og isolerede stjerner. Det er ikke koordinatinformation for den ukendte verden; katalogerne varierer mellem verdener. I udviklingsverdenerne 0001–0007 lå 67,49 % af stjernepar med fortløbende ID inden for 50 enheder, mod 0,58 % for et seedet udvalg af tilfældige par. Medianafstandene var 31,08 mod 626,04. Den afprøvede model anvender dette som en heuristisk, 25-procents regional korrektion, hvor der findes egnede LOC/NEA-ankre.",
     )
 
 
@@ -454,6 +515,41 @@ def _reorder_score_summary(output: Path) -> None:
     temporary.replace(output)
 
 
+def _reorder_carry_slide(output: Path) -> None:
+    drawing_page_tag = "{urn:oasis:names:tc:opendocument:xmlns:drawing:1.0}page"
+    presentation_tag = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}presentation"
+    with zipfile.ZipFile(output, "r") as source:
+        content = source.read("content.xml")
+        namespaces = dict(
+            pair for _, pair in ET.iterparse(io.BytesIO(content), events=("start-ns",))
+        )
+        for prefix, uri in namespaces.items():
+            ET.register_namespace(prefix or "", uri)
+        root = ET.fromstring(content)
+        presentation = root.find(".//" + presentation_tag)
+        if presentation is None:
+            raise ValueError("Could not find ODP presentation page sequence")
+        positions = [
+            index for index, item in enumerate(presentation)
+            if item.tag == drawing_page_tag
+        ]
+        pages = [presentation[index] for index in positions]
+        if len(pages) != 14:
+            raise ValueError(f"Expected 14 pages before carry-slide ordering, found {len(pages)}")
+        ordered = pages[:8] + [pages[13]] + pages[8:13]
+        for page in pages:
+            presentation.remove(page)
+        for position, page in zip(positions, ordered):
+            presentation.insert(position, page)
+        rewritten = ET.tostring(root, encoding="UTF-8", xml_declaration=True)
+        temporary = output.with_suffix(".repacked.odp")
+        with zipfile.ZipFile(temporary, "w") as target:
+            for item in source.infolist():
+                data = rewritten if item.filename == "content.xml" else source.read(item.filename)
+                target.writestr(item, data)
+    temporary.replace(output)
+
+
 def _set_last_page_number(page, number: int) -> None:
     for index in range(page.getCount()):
         shape = page.getByIndex(index)
@@ -533,8 +629,10 @@ def _append_conclusion(document, page, uno):
 def build() -> None:
     if not SOURCE.exists():
         raise FileNotFoundError(f"Saved user source not found: {SOURCE}")
-    if not STAR_MAP.exists() or not SIGNAL_PLOT.exists():
-        raise FileNotFoundError("Generate solution/plots/stars.png and signal_rate_plot.png first")
+    if not all(path.exists() for path in (STAR_MAP, SIGNAL_PLOT, MOVEMENT_PLOT, CARRY_DIAGRAM)):
+        raise FileNotFoundError(
+            "Generate the star, signal, movement, and carry/interpolation plots first"
+        )
 
     output = deck._next_output_path()
     uno, office_process, desktop, context = deck._launch_office()
@@ -549,31 +647,47 @@ def build() -> None:
         )
         pages = document.getDrawPages()
         if pages.getCount() != 13:
-            raise ValueError(f"Expected saved version 7 with 13 slides, found {pages.getCount()}")
-        source_text = [
-            _text(pages.getByIndex(2).getByIndex(index))
-            for index in range(pages.getByIndex(2).getCount())
-        ]
-        if "Rebeller forlader ikke deres skib." not in source_text:
-            raise ValueError("Version 7 ship-rule edit was not found; source changed")
-        if "TRIN 17 · NÆSTE ITERATION" not in [
-            _text(pages.getByIndex(11).getByIndex(index))
-            for index in range(pages.getByIndex(11).getCount())
-        ]:
-            raise ValueError("Version 7 next-steps slide was not found; source changed")
+            raise ValueError(f"Expected saved version 12 with 13 slides, found {pages.getCount()}")
+        _apply_presentation_fonts(pages)
+
+        movement_page = pages.getByIndex(4)
+        nea_page = pages.getByIndex(5)
+        test_page = pages.getByIndex(8)
+        if not _page_has_prefix(movement_page, "TRIN 5"):
+            raise ValueError("TRIN 5 movement page not found at expected position")
+        if not _page_has_prefix(nea_page, "TRIN 7"):
+            raise ValueError("TRIN 7 NEA page not found at expected position")
+        if not _page_has_prefix(test_page, "TRIN 10"):
+            raise ValueError("TRIN 10 testing page not found at expected position")
+        if not _page_has_prefix(pages.getByIndex(10), "TRIN 14"):
+            raise ValueError("TRIN 14 score-summary page not found at expected position")
+
+        _update_movement_page(document, movement_page, context, uno)
+        _update_nea_page(document, nea_page, context, uno)
+        _update_test_page(document, test_page, uno)
+        deck.replace_text(test_page, "TRIN 10 · TEST TILGANGEN", "TRIN 11 · TEST TILGANGEN")
 
         pages.insertNewByIndex(pages.getCount())
-        score_summary = pages.getByIndex(pages.getCount() - 1)
-        _add_score_sums(document, score_summary, uno, step_number=14, page_number=12)
+        carry_page = pages.getByIndex(pages.getCount() - 1)
+        _add_carry_interpolation_page(document, carry_page, context, uno)
+
+        for index in range(1, 8):
+            _set_last_page_number(pages.getByIndex(index), index + 1)
+        _set_last_page_number(carry_page, 9)
+        _set_last_page_number(test_page, 10)
+        _set_last_page_number(pages.getByIndex(9), 11)
+        _set_last_page_number(pages.getByIndex(10), 12)
+        _set_last_page_number(pages.getByIndex(11), 13)
+        _set_last_page_number(pages.getByIndex(12), 14)
 
         if pages.getCount() != 14:
-            raise ValueError(f"Expected 14 final slides, found {pages.getCount()}")
+            raise ValueError(f"Expected 14 slides with carry/interpolation page, found {pages.getCount()}")
         options = (deck._property(uno, "FilterName", "impress8"),)
         document.storeAsURL(uno.systemPathToFileUrl(str(output.resolve())), options)
         document.close(True)
         document = None
-        _reorder_score_summary(output)
-        print(f"Created {output} from saved version 7; 14 slides, with source preserved.")
+        _reorder_carry_slide(output)
+        print(f"Created {output} from saved version 12; 14 slides, with source preserved.")
     finally:
         if document is not None:
             document.close(True)

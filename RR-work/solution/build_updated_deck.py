@@ -1,4 +1,4 @@
-"""Add the score-summary slide to the saved version 7 ODP."""
+"""Add the carry/interpolation explanation to the saved version 12 ODP."""
 
 from finalize_presentation import main
 

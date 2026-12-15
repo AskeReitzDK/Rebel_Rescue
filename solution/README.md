@@ -105,6 +105,8 @@ python -m unittest discover -s solution/tests -v
 Start-Process .\solution\plots\world_0001.html
 
 Start-Process .\solution\plots\world_0001_nearby_nea.html
+Start-Process .\solution\plots\world_0001_NearbyNEA_COTcarry.html
+
 
 Start-Process .\solution\plots\world_0001_stars.html
 

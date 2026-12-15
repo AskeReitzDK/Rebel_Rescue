@@ -137,7 +137,7 @@ def add_text(
     size=18,
     tone="ink",
     bold=False,
-    font="Aptos",
+    font="Candara",
     align=0,
 ):
     shape = document.createInstance("com.sun.star.drawing.TextShape")
