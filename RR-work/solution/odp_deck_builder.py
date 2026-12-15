@@ -382,7 +382,7 @@ def add_score_slide(document, page, uno):
     add_text(document, page, uno, "+95,81", 25.0, 4.0, 3.5, 0.7, 19, "blue", True)
     add_text(document, page, uno, "Én hændelse", 2.0, 5.05, 5.3, 0.65, 18, "navy", True)
     add_rectangle(document, page, uno, 8.0, 5.1, 16.0 * (88.69 / 160), 0.72, "teal")
-    add_text(document, page, uno, "+88,69 af +95,81", 25.0, 5.05, 5.0, 0.7, 18, "teal", True)
+    add_text(document, page, uno, "+88,69 af +95,81", 23.8, 5.05, 8.0, 0.7, 16, "teal", True)
 
     add_text(document, page, uno, "VERDEN 0005 · ÉT SKIB, TO TIDSPUNKTER", 2.0, 7.15, 20.0, 0.55, 14, "muted", True)
     center = 17.2

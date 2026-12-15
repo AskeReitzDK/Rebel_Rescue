@@ -101,6 +101,13 @@ Run the tests from the workspace root:
 
 ```powershell
 python -m unittest discover -s solution/tests -v
+
+Start-Process .\solution\plots\world_0001.html
+
+Start-Process .\solution\plots\world_0001_nearby_nea.html
+
+Start-Process .\solution\plots\world_0001_stars.html
+
 ```
 
 The `make_dummy_answer` helper reads truth coordinates and is only for demonstrating the answer format. Do not use it to create predictions for the hidden assignment.

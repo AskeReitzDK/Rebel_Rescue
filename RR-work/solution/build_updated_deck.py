@@ -1,6 +1,6 @@
-"""Build the updated native ODP presentation from the edited source deck."""
+"""Add the score-summary slide to the saved version 7 ODP."""
 
-from odp_deck_builder import main
+from finalize_presentation import main
 
 
 if __name__ == "__main__":
